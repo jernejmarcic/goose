@@ -130,6 +130,17 @@ pub(crate) fn build_state_machine(
         context_relevance,
     } = config;
     let manages_own_context = provider.manages_own_context();
+    // GOOSE_COMPACTION_MODEL: summarise history and tool pairs with another model of the
+    // same provider (e.g. a small fast one); the conversation itself keeps its model.
+    let compaction_model_config = {
+        let mut m = model_config.clone();
+        if let Ok(name) = Config::global().get_param::<String>("GOOSE_COMPACTION_MODEL") {
+            if !name.trim().is_empty() {
+                m.model_name = name.trim().to_string();
+            }
+        }
+        m
+    };
     let deferral = Arc::new(ToolDeferral::new(defer_tools, always_load_tools));
 
     // GOOSE_DISABLE_SKILLS: no `load_skill` tool, no skill listing, no `/skill` command.
@@ -173,7 +184,7 @@ pub(crate) fn build_state_machine(
             CompactionOperation::new(
                 Arc::new(GooseCompactionModel::new(
                     provider.clone(),
-                    model_config.clone(),
+                    compaction_model_config.clone(),
                 )),
                 Arc::new(GooseTokenEstimator),
                 context_limit,
@@ -231,7 +242,7 @@ pub(crate) fn build_state_machine(
         Arc::new(SteerOperation::new(steer_queue)),
         Arc::new(ToolPairCompactionOperation::new(
             provider.clone(),
-            model_config.clone(),
+            compaction_model_config,
             tool_call_cutoff,
             tool_pair_summarization && !manages_own_context,
         )),
