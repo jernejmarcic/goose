@@ -147,8 +147,15 @@ pub(crate) fn build_state_machine(
     // Compaction precedes everything that reacts to an assistant reply, so it
     // harvests the in-band summary before tool execution, steering, or turn-end
     // logic sees it. Bang-shell turns never reach the model, so they go first.
-    let mut operations: Vec<Arc<dyn Operation<Session, GooseEffect> + '_>> =
-        vec![Arc::new(BangCommandOperation::new("shell", "command"))];
+    // GOOSE_DISABLE_BANG_COMMANDS: a message starting with `!` stays a normal message
+    // instead of becoming a direct `shell` tool call.
+    let mut operations: Vec<Arc<dyn Operation<Session, GooseEffect> + '_>> = Vec::new();
+    if !Config::global()
+        .get_param::<bool>("GOOSE_DISABLE_BANG_COMMANDS")
+        .unwrap_or(false)
+    {
+        operations.push(Arc::new(BangCommandOperation::new("shell", "command")));
+    }
     if !manages_own_context {
         if let Some(decisions) = context_relevance {
             operations.push(Arc::new(ContextRelevanceOperation::new(
