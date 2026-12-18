@@ -132,9 +132,18 @@ pub(crate) fn build_state_machine(
     let manages_own_context = provider.manages_own_context();
     let deferral = Arc::new(ToolDeferral::new(defer_tools, always_load_tools));
 
-    let skills: Arc<dyn Operation<Session, GooseEffect> + '_> = Arc::new(
-        SkillOperation::new(Arc::new(GooseSkillSource)).with_no_skills_help(NO_SKILLS_HELP),
-    );
+    // GOOSE_DISABLE_SKILLS: no `load_skill` tool, no skill listing, no `/skill` command.
+    // For embedders that ship their own fixed tool set.
+    let skills: Option<Arc<dyn Operation<Session, GooseEffect> + '_>> = if Config::global()
+        .get_param::<bool>("GOOSE_DISABLE_SKILLS")
+        .unwrap_or(false)
+    {
+        None
+    } else {
+        Some(Arc::new(
+            SkillOperation::new(Arc::new(GooseSkillSource)).with_no_skills_help(NO_SKILLS_HELP),
+        ))
+    };
     // Compaction precedes everything that reacts to an assistant reply, so it
     // harvests the in-band summary before tool execution, steering, or turn-end
     // logic sees it. Bang-shell turns never reach the model, so they go first.
@@ -180,8 +189,10 @@ pub(crate) fn build_state_machine(
             ToolApprovalOperation::new(Arc::new(GooseToolApproval::new(tool_inspection_manager)))
                 .with_declined_message(DECLINED_RESPONSE),
         ),
-        Arc::clone(&skills),
-        Arc::new(RecipeOperation::new(Arc::clone(&services))),
+    ]);
+    operations.extend(skills.iter().cloned());
+    operations.extend([
+        Arc::new(RecipeOperation::new(Arc::clone(&services))) as Arc<dyn Operation<_, _>>,
         Arc::new(PlatformExtensionOperation::new(
             Arc::clone(&services),
             Arc::clone(&tool_snapshot),
@@ -243,10 +254,10 @@ pub(crate) fn build_state_machine(
     if crate::agents::execute_commands::slash_commands_enabled() {
         let mut command_operations: Vec<_> = operations
             .iter()
-            .filter(|operation| !Arc::ptr_eq(operation, &skills))
+            .filter(|operation| !skills.iter().any(|s| Arc::ptr_eq(operation, s)))
             .cloned()
             .collect();
-        command_operations.push(Arc::clone(&skills));
+        command_operations.extend(skills.iter().cloned());
         steps.push(Step::Operation(Arc::new(SlashCommandOperation::new(
             command_operations,
         ))));
